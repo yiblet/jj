@@ -93,6 +93,8 @@ use jj_core::repo_path::RepoPath;
 use jj_core::repo_path::RepoPathBuf;
 use jj_core::repo_path::RepoPathComponent;
 use jj_core::store::Store;
+#[cfg(feature = "git")]
+use jj_git_backend::git_backend::GitBackend;
 use jj_local_util::file_util::FileIdentity;
 use jj_local_util::file_util::check_symlink_support;
 use jj_local_util::file_util::copy_async_to_sync;
@@ -100,6 +102,12 @@ use jj_local_util::file_util::new_temp_file_with_default_permissions;
 use jj_local_util::file_util::persist_temp_file;
 use jj_local_util::file_util::symlink_file;
 use jj_local_util::lock::FileLock;
+use jj_working_copy::gitattributes::DiskFileLoader;
+use jj_working_copy::gitattributes::GitAttributes;
+#[cfg(feature = "git")]
+use jj_working_copy::gitattributes::GitFilterSettings;
+use jj_working_copy::gitattributes::SearchPriority;
+use jj_working_copy::gitattributes::TreeFileLoader;
 use jj_working_copy::gitignore::GitIgnoreFile;
 use jj_working_copy::working_copy::CheckoutError;
 use jj_working_copy::working_copy::CheckoutStats;
@@ -131,29 +139,7 @@ use crate::fsmonitor::WatchmanConfig;
 #[cfg(feature = "watchman")]
 use crate::fsmonitor::watchman;
 #[cfg(feature = "git")]
-use crate::git::GitSettings;
-#[cfg(feature = "git")]
-use crate::git_backend::GitBackend;
-#[cfg(feature = "git")]
 use crate::git_lfs;
-use crate::gitattributes::DiskFileLoader;
-use crate::gitattributes::GitAttributes;
-use crate::gitattributes::SearchPriority;
-use crate::gitattributes::TreeFileLoader;
-use crate::gitignore::GitIgnoreFile;
-use crate::settings::UserSettings;
-use crate::working_copy::CheckoutError;
-use crate::working_copy::CheckoutStats;
-use crate::working_copy::LockedWorkingCopy;
-use crate::working_copy::ResetError;
-use crate::working_copy::SnapshotError;
-use crate::working_copy::SnapshotOptions;
-use crate::working_copy::SnapshotProgress;
-use crate::working_copy::SnapshotStats;
-use crate::working_copy::UntrackedReason;
-use crate::working_copy::WorkingCopy;
-use crate::working_copy::WorkingCopyFactory;
-use crate::working_copy::WorkingCopyStateError;
 
 fn symlink_target_convert_to_store(path: &Path) -> Option<Cow<'_, str>> {
     let path = path.to_str()?;
@@ -1032,34 +1018,20 @@ pub struct TreeStateSettings {
 impl TreeStateSettings {
     /// Create [`TreeStateSettings`] from [`UserSettings`].
     pub fn try_from_user_settings(user_settings: &UserSettings) -> Result<Self, ConfigGetError> {
+        #[cfg(feature = "git")]
+        let GitFilterSettings {
+            lfs,
+            ignore_filters,
+        } = GitFilterSettings::from_settings(user_settings)?;
+        #[cfg(not(feature = "git"))]
+        let (lfs, ignore_filters) = (false, Vec::new());
         Ok(Self {
             conflict_marker_style: user_settings.get("ui.conflict-marker-style")?,
             eol_conversion_mode: EolConversionMode::try_from_settings(user_settings)?,
             exec_change_setting: user_settings.get("working-copy.exec-bit-change")?,
             fsmonitor_settings: FsmonitorSettings::from_settings(user_settings)?,
-            ignore_filters: {
-                #[cfg(feature = "git")]
-                {
-                    GitSettings::from_settings(user_settings)?
-                        .ignore_filters
-                        .into_iter()
-                        .collect()
-                }
-                #[cfg(not(feature = "git"))]
-                {
-                    HashSet::new()
-                }
-            },
-            lfs_enabled: {
-                #[cfg(feature = "git")]
-                {
-                    GitSettings::from_settings(user_settings)?.lfs
-                }
-                #[cfg(not(feature = "git"))]
-                {
-                    false
-                }
-            },
+            ignore_filters: ignore_filters.into_iter().collect(),
+            lfs_enabled: lfs,
         })
     }
 }
@@ -1086,6 +1058,7 @@ pub struct TreeState {
     fsmonitor_settings: FsmonitorSettings,
     target_eol_strategy: TargetEolStrategy,
     ignore_filters: HashSet<String>,
+    #[cfg(feature = "git")]
     lfs_enabled: bool,
 }
 
@@ -1197,7 +1170,9 @@ impl TreeState {
             exec_change_setting,
             fsmonitor_settings,
             ignore_filters,
+            #[cfg(feature = "git")]
             lfs_enabled,
+            ..
         }: &TreeStateSettings,
     ) -> Self {
         let exec_policy = ExecChangePolicy::new(*exec_change_setting, &state_path);
@@ -1216,6 +1191,7 @@ impl TreeState {
             fsmonitor_settings: fsmonitor_settings.clone(),
             target_eol_strategy: TargetEolStrategy::new(*eol_conversion_mode),
             ignore_filters: ignore_filters.clone(),
+            #[cfg(feature = "git")]
             lfs_enabled: *lfs_enabled,
         }
     }
@@ -2733,7 +2709,9 @@ impl TreeState {
                     deleted_files.insert(path);
                     return Ok(());
                 }
-                MaterializedTreeValue::File(mut file) => {
+                MaterializedTreeValue::File(file) => {
+                    #[cfg(feature = "git")]
+                    let mut file = file;
                     let exec_bit =
                         ExecBit::new_from_repo(file.executable, self.exec_policy, get_prev_exec);
                     #[cfg(feature = "git")]

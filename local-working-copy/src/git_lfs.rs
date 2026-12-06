@@ -225,7 +225,8 @@ size 12345
         assert_eq!(
             path,
             PathBuf::from(
-                "/repo/.git/lfs/objects/4d/7a/4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393"
+                "/repo/.git/lfs/objects/4d/7a/\
+                 4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393"
             )
         );
     }

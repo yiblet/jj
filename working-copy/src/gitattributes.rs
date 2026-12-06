@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//! Git attribute lookup for working-copy paths.
+
 #![expect(missing_docs)]
 
 use std::collections::HashMap;
@@ -31,14 +33,42 @@ use gix_attributes::State;
 use gix_attributes::glob::pattern::Case;
 use gix_attributes::search::MetadataCollection;
 use gix_attributes::search::Outcome;
+use jj_config::config::ConfigGetError;
+use jj_config::config::ConfigGetResultExt as _;
+use jj_config::settings::UserSettings;
+use jj_core::backend::MergedTreeValueExt as _;
+use jj_core::backend::TreeValue;
+use jj_core::merge::SameChange;
+use jj_core::merged_tree::MergedTree;
+use jj_core::repo_path::RepoPath;
+use jj_core::repo_path::RepoPathBuf;
+use jj_core::repo_path::RepoPathComponent;
 
-use crate::backend::MergedTreeValueExt as _;
-use crate::backend::TreeValue;
-use crate::merge::SameChange;
-use crate::merged_tree::MergedTree;
-use crate::repo_path::RepoPath;
-use crate::repo_path::RepoPathBuf;
-use crate::repo_path::RepoPathComponent;
+/// Git attributes and LFS settings used by Git and the local working copy.
+pub struct GitFilterSettings {
+    /// Whether Git LFS is enabled.
+    pub lfs: bool,
+    /// Attribute filters whose matching files are ignored when snapshotting.
+    pub ignore_filters: Vec<String>,
+}
+
+impl GitFilterSettings {
+    /// Reads the Git filter settings from user configuration.
+    pub fn from_settings(settings: &UserSettings) -> Result<Self, ConfigGetError> {
+        let lfs = settings.get("git.lfs").optional()?.unwrap_or(false);
+        let mut ignore_filters: Vec<String> = settings
+            .get("git.ignore-filters")
+            .optional()?
+            .unwrap_or_else(|| vec!["lfs".to_string()]);
+        if lfs {
+            ignore_filters.retain(|filter| filter != "lfs");
+        }
+        Ok(Self {
+            lfs,
+            ignore_filters,
+        })
+    }
+}
 
 /// Git Attributes instance
 ///
@@ -47,14 +77,14 @@ use crate::repo_path::RepoPathComponent;
 ///
 /// It's lazy loaded so .gitattributes files are only accessed
 /// if you search for attributes for a given path.
-pub(crate) struct GitAttributes {
+pub struct GitAttributes {
     disk_file_loader: Arc<dyn FileLoader>,
     store_file_loader: Arc<dyn FileLoader>,
     node_cache: Mutex<HashMap<RepoPathBuf, Arc<GitAttributesNode>>>,
 }
 
 #[async_trait::async_trait]
-pub(crate) trait FileLoader: Send + Sync {
+pub trait FileLoader: Send + Sync {
     /// Loads a file in a given `path`
     ///
     /// Returns Some(..) if the file was found and None if not
@@ -64,7 +94,7 @@ pub(crate) trait FileLoader: Send + Sync {
     ) -> Result<Option<Box<dyn AsyncRead + Send + Unpin>>, GitAttributesError>;
 }
 
-pub(crate) struct TreeFileLoader {
+pub struct TreeFileLoader {
     tree: MergedTree,
 }
 impl TreeFileLoader {
@@ -87,9 +117,9 @@ impl FileLoader for TreeFileLoader {
                     message: "Could not retrieve the value from path".to_string(),
                     source: err.into(),
                 })?;
-        let maybe_file_merge = merged_tree_value.to_file_merge();
+        let file_ids = merged_tree_value.to_file_id_merge();
         // try to resolve the file
-        let id = match maybe_file_merge
+        let id = match file_ids
             .as_ref()
             .and_then(|files| files.resolve_trivial(SameChange::Accept))
         {
@@ -122,7 +152,7 @@ impl FileLoader for TreeFileLoader {
     }
 }
 
-pub(crate) struct DiskFileLoader {
+pub struct DiskFileLoader {
     repo_root: PathBuf,
 }
 
@@ -319,7 +349,7 @@ impl GitAttributesNode {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum SearchPriority {
+pub enum SearchPriority {
     Store,
     Disk,
 }
@@ -338,7 +368,7 @@ impl GitAttributes {
         }
     }
 
-    pub(crate) async fn search(
+    pub async fn search(
         &self,
         path: &RepoPath,
         attribute_names: impl AsRef<[&str]>,
@@ -412,7 +442,7 @@ impl GitAttributes {
 impl GitAttributes {
     /// Returns whether the given `path` has a `filter` attribute in
     /// .gitattributes whose value is contained in `ignore_filters`.
-    pub(crate) async fn filter_matches(
+    pub async fn filter_matches(
         &self,
         path: &RepoPath,
         ignore_filters: &HashSet<String>,

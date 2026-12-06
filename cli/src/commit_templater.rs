@@ -2092,7 +2092,8 @@ fn register_tree_diff_methods(table: &mut CommitTemplateSymbolTable<'_>) {
             let out_property = self_property.map(move |diff| {
                 let path_converter = path_converter.clone();
                 diff.into_formatted(move |formatter, store, tree_diff, _conflict_labels| {
-                    diff_util::show_diff_summary(formatter, tree_diff, &path_converter, store).block_on()
+                    diff_util::show_diff_summary(formatter, tree_diff, &path_converter, store)
+                        .block_on()
                 })
             });
             Ok(out_property.into_value_template().into_dyn_wrapped())

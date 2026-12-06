@@ -74,6 +74,7 @@ gix = { version = "0.90.0", default-features = false, features = [
 ] }
 gix-attributes = "0.37.0"
 gix-ignore = { version = "0.24.0" }
+gix-parallel = "0.50.0"
 globset = "0.4.18"
 hashbrown = { version = "0.17.1", default-features = false, features = ["inline-more"] }
 hegeltest = "0.54.1"
