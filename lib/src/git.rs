@@ -86,10 +86,10 @@ use jj_git_backend::git_backend::GitRepoAtWorkdirError;
 use jj_local_util::file_util::IoResultExt as _;
 use jj_local_util::file_util::PathError;
 use jj_local_util::file_util::is_empty_dir;
+use jj_working_copy::gitattributes::GitFilterSettings;
 use tempfile::TempDir;
 use thiserror::Error;
 
-use jj_config::config::ConfigGetResultExt as _;
 use crate::git_subprocess::GitFetchStatus;
 pub use crate::git_subprocess::GitProgress;
 pub use crate::git_subprocess::GitSidebandLineTerminator;
@@ -130,6 +130,7 @@ pub struct GitSettings {
     pub record_synthetic_predecessors: bool,
     /// Whether to store the change ID in a header of Git commit objects.
     pub write_change_id_header: bool,
+    /// Attribute filters whose matching files are ignored when snapshotting.
     pub ignore_filters: Vec<String>,
     /// Whether Git LFS support is enabled.
     pub lfs: bool,
@@ -138,14 +139,10 @@ pub struct GitSettings {
 impl GitSettings {
     /// Loads the Git settings from the user settings.
     pub fn from_settings(settings: &UserSettings) -> Result<Self, ConfigGetError> {
-        let lfs: bool = settings.get("git.lfs").optional()?.unwrap_or(false);
-        let mut ignore_filters: Vec<String> = settings
-            .get("git.ignore-filters")
-            .optional()?
-            .unwrap_or_else(|| vec!["lfs".to_string()]);
-        if lfs {
-            ignore_filters.retain(|f| f != "lfs");
-        }
+        let GitFilterSettings {
+            lfs,
+            ignore_filters,
+        } = GitFilterSettings::from_settings(settings)?;
         Ok(Self {
             abandon_unreachable_commits: settings.get_bool("git.abandon-unreachable-commits")?,
             executable_path: settings.get("git.executable-path")?,

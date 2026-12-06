@@ -29,6 +29,7 @@ use std::sync::Arc;
 use bstr::BStr;
 use bstr::BString;
 use clap_complete::ArgValueCandidates;
+#[cfg(feature = "git")]
 use futures::AsyncReadExt as _;
 use futures::StreamExt as _;
 use futures::TryStreamExt as _;
@@ -73,6 +74,7 @@ use jj_lib::files::ConflictDiffHunk;
 use jj_lib::files::DiffLineHunkSide;
 use jj_lib::files::DiffLineIterator;
 use jj_lib::files::DiffLineNumber;
+#[cfg(feature = "git")]
 use jj_lib::git_lfs;
 use jj_lib::matchers::Matcher;
 use jj_lib::merge::Diff;
@@ -2049,7 +2051,7 @@ pub async fn show_diff_summary(
     formatter: &mut dyn Formatter,
     mut tree_diff: BoxStream<'_, CopiesTreeDiffEntry>,
     path_converter: &RepoPathUiConverter,
-    store: &Store,
+    #[cfg_attr(not(feature = "git"), allow(unused_variables))] store: &Store,
 ) -> Result<(), DiffRenderError> {
     while let Some(CopiesTreeDiffEntry { path, values }) = tree_diff.next().await {
         let values = values?;
@@ -2059,16 +2061,20 @@ pub async fn show_diff_summary(
             Some(paths) => path_converter.format_copied_path(paths),
             None => path_converter.format_file_path(path.target()),
         };
+        #[cfg(feature = "git")]
         let lfs_suffix = if is_lfs_entry(store, path.target(), &values).await {
             " (lfs)"
         } else {
             ""
         };
+        #[cfg(not(feature = "git"))]
+        let lfs_suffix = "";
         writeln!(formatter.labeled(label), "{sigil} {ui_path}{lfs_suffix}")?;
     }
     Ok(())
 }
 
+#[cfg(feature = "git")]
 async fn is_lfs_entry(store: &Store, path: &RepoPath, values: &Diff<MergedTreeValue>) -> bool {
     let value = if values.after.is_present() {
         &values.after
